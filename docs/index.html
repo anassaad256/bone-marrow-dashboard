@@ -604,36 +604,6 @@
             display: block;
         }
 
-        .loading-overlay {
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background: rgba(255,255,255,0.8);
-            display: none;
-            justify-content: center;
-            align-items: center;
-            z-index: 1000;
-        }
-
-        .loading-overlay.visible {
-            display: flex;
-        }
-
-        .spinner {
-            width: 50px;
-            height: 50px;
-            border: 4px solid #e2e8f0;
-            border-top-color: #3182ce;
-            border-radius: 50%;
-            animation: spin 1s linear infinite;
-        }
-
-        @keyframes spin {
-            to { transform: rotate(360deg); }
-        }
-
         .no-data {
             text-align: center;
             padding: 40px;
@@ -660,7 +630,7 @@
         </div>
 
         <!-- Error Banner -->
-        <div class="error-banner" id="error-banner"></div>
+        <div class="error-banner" id="error-banner" role="status"></div>
 
 
         <!-- Controls -->
@@ -776,11 +746,6 @@
         </div>
     </div>
 
-    <!-- Loading Overlay -->
-    <div class="loading-overlay" id="loading-overlay">
-        <div class="spinner"></div>
-    </div>
-
     <script>
         // ============ CONFIGURATION ============
         const CONFIG = {
@@ -829,7 +794,6 @@
             statusText: document.getElementById('status-text'),
             lastUpdated: document.getElementById('last-updated'),
             errorBanner: document.getElementById('error-banner'),
-            loadingOverlay: document.getElementById('loading-overlay'),
             metricsRow: document.getElementById('metrics-row'),
             pathologistGrid: document.getElementById('pathologist-grid'),
             pendingTbody: document.getElementById('pending-tbody'),
@@ -855,7 +819,10 @@
 
             showDashboard();
             fetchData();
-            startAutoRefresh();
+            window.addEventListener('online', () => fetchData());
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden && failures && !active) fetchData();
+            });
             window.addEventListener('pageshow',e=>{if(e.persisted) fetchData()});
             window.addEventListener('storage',e=>{if(e.key==='bm-change') fetchData()});
         }
@@ -865,17 +832,12 @@
         function showDashboard() {
 
             elements.controls.style.display = 'block';
-            elements.dashboardGrid.classList.add('visible');
-        }
-
-        function showLoading(show) {
-            elements.loadingOverlay.classList.toggle('visible', show);
+            elements.printBtn.disabled = true;
         }
 
         function showError(message) {
             elements.errorBanner.textContent = message;
             elements.errorBanner.classList.add('visible');
-            setStatus('error', 'Error');
         }
 
         function hideError() {
@@ -896,105 +858,112 @@
 
 
         // ============ DATA FETCHING ============
-        let lastRequest = 0;
-        async function fetchData() {
-            const request = ++lastRequest;
-            showLoading(true);
-            hideError();
-            setStatus('loading', 'Updating...');
+        let active = null;
+        let failures = 0;
+        let hasData = false;
 
+        async function fetchData() {
+            clearTimeout(refreshTimer);
+            // A change notification can arrive while an earlier read is in flight.
+            active?.abort();
+            const controller = new AbortController();
+            active = controller;
+            const timeout = setTimeout(() => controller.abort(), 15000);
+            setStatus('loading', failures ? 'Reconnecting…' : 'Updating…');
+
+            let reason = 'Connection interrupted';
             try {
-                const response = await fetch('/api/dashboard',{cache:'no-store',signal:AbortSignal.timeout(15000)});
-                if (!response.ok) throw new Error('Database unavailable');
-                const {cases,staff,targets} = await response.json();
-                if (request !== lastRequest) return;
+                const response = await fetch('/api/dashboard', {
+                    cache: 'no-store', signal: controller.signal
+                });
+                if (!response.ok) {
+                    reason = 'HTTP ' + response.status;
+                    throw new Error(reason);
+                }
+                reason = 'Invalid dashboard response';
+                const {cases, staff, targets} = await response.json();
+                if (active !== controller) return;
+                if (!Array.isArray(cases) || !Array.isArray(staff) ||
+                    !['receipt','flow','signout'].every(key => Number.isFinite(targets?.[key]))) {
+                    throw new Error(reason);
+                }
+                const names = new Map(staff.map(p=>[p.id,p.name]));
+                const assigned = new Set(cases.map(c=>c.staff));
+                const roster = staff.filter(p=>p.active || assigned.has(p.id)).map(p=>p.name);
+                if(cases.some(c=>c.staff==null))roster.push('Unassigned');
+                const parsed = parseCases(cases, names, targets);
                 CONFIG.TARGET_RECEIPT = targets.receipt;
                 CONFIG.TARGET_FLOW = targets.flow;
                 CONFIG.TARGET_SIGNOUT = targets.signout;
-                const names = new Map(staff.map(p=>[p.id,p.name]));
-                const assigned = new Set(cases.map(c=>c.staff));
-                pathologists = staff.filter(p=>p.active || assigned.has(p.id)).map(p=>p.name);
-                if(cases.some(c=>c.staff==null))pathologists.push('Unassigned');
+                reason = 'Display error';
                 const filter = elements.pathologistFilter, previous = filter.value;
-                filter.replaceChildren(new Option('All Pathologists','all'),...pathologists.map(n=>new Option(n,n)));
-                filter.value = pathologists.includes(previous)?previous:'all';
-                const localDate = d => d ? d.slice(5,7)+'/'+d.slice(8)+'/'+d.slice(0,4) : '';
-                const rows = cases.map(c=>[c.number,c.age,...[c.accession,c.receipt,c.flow,c.signout].map(localDate),(names.get(c.staff)||'Unassigned')].join(','));
-                allCases = parseCSV(['case_number,category,accession,receipt,flow_date,signout,pathologist',...rows].join('\n'));
-
-                setStatus('connected', 'Connected');
-                elements.lastUpdated.textContent = 'Updated: ' + new Date().toLocaleTimeString();
-
+                filter.replaceChildren(new Option('All Pathologists','all'), ...roster.map(n => new Option(n,n)));
+                filter.value = roster.includes(previous) ? previous : 'all';
+                pathologists = roster;
+                allCases = parsed;
                 renderDashboard();
+                hasData = true;
+                failures = 0;
+                hideError();
+                elements.dashboardGrid.classList.add('visible');
+                elements.printBtn.disabled = false;
+                setStatus('connected', 'Connected');
+                elements.lastUpdated.textContent = 'Last updated: ' + new Date().toLocaleString();
+                refreshTimer = setTimeout(fetchData, CONFIG.REFRESH_INTERVAL);
             } catch (err) {
-                if (request !== lastRequest) return;
-                showError('Could not update dashboard. Use Refresh Now to retry.');
-                setStatus('error', 'Error');
+                if (active !== controller) return;
+                if (controller.signal.aborted) reason = 'Request timed out';
+                else if (err instanceof TypeError && reason !== 'Display error') reason = 'Connection interrupted';
+                failures++;
+                const delay = [500, 1500, 4000, 15000, 30000][Math.min(failures - 1, 4)];
+                if (failures >= 3) {
+                    const message = hasData ? 'Showing the last successful update.' : 'Dashboard data unavailable.';
+                    showError(message + ' ' + reason + '. Retrying automatically.');
+                    setStatus('error', hasData ? 'Stale' : 'Unavailable');
+                } else {
+                    setStatus('loading', 'Reconnecting…');
+                }
+                refreshTimer = setTimeout(fetchData, delay);
             } finally {
-                if (request === lastRequest) showLoading(false);
+                clearTimeout(timeout);
+                if (active === controller) active = null;
             }
         }
 
-        function startAutoRefresh() {
-            stopAutoRefresh();
-            refreshTimer = setInterval(fetchData, CONFIG.REFRESH_INTERVAL);
-        }
-
-        function stopAutoRefresh() {
-            if (refreshTimer) {
-                clearInterval(refreshTimer);
-                refreshTimer = null;
+        // D1 dates are calendar dates. Parse at local midnight to preserve the day.
+        function parseCases(rows, names, targets) {
+            const today = new Date();
+            function localDate(value) {
+                if (!value) return null;
+                const date = new Date(value + 'T00:00:00');
+                if (isNaN(date.getTime())) throw new Error('Invalid date');
+                return date;
             }
-        }
-
-        // ============ CSV PARSING ============
-        function parseCSV(csv) {
-            const lines = csv.trim().split('\n');
-            if (lines.length < 2) return [];
-
-            const headers = lines[0].split(',').map(h =>
-                h.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_')
-            );
-
-            const cases = [];
-
-            for (let i = 1; i < lines.length; i++) {
-                const values = parseCSVLine(lines[i]);
-                if (values.length !== headers.length) continue;
-
-                const row = {};
-                headers.forEach((h, idx) => {
-                    row[h] = values[idx].trim();
-                });
-
+            return rows.map((row, index) => {
                 const caseData = {
-                    caseNumber: row.case_number || row.case_ || row.casenumber || `Case-${i}`,
-                    category: normalizeCategory(row.patient_age_category || row.age_category || row.category),
-                    accessionDate: parseDate(row.accession_date || row.accession),
-                    receiptDate: parseDate(row.receipt_date || row.receipt),
-                    flowResultDate: parseDate(row.flow_result_date || row.flow_result || row.flow_date),
-                    signoutDate: parseDate(row.signout_date || row.sign_out_date || row.signout),
-                    pathologist: row.pathologist || row.attending || 'Unknown',
-                    amended: (row.amendment_flag || row.amended || 'N').toUpperCase() === 'Y'
+                    caseNumber: row.number || 'Case-' + (index + 1),
+                    category: row.age,
+                    accessionDate: localDate(row.accession),
+                    receiptDate: localDate(row.receipt),
+                    flowResultDate: localDate(row.flow),
+                    signoutDate: localDate(row.signout),
+                    pathologist: names.get(row.staff) || 'Unassigned'
                 };
-
-                if (!caseData.accessionDate) continue;
-
-                const today = new Date();
+                if (!caseData.accessionDate) throw new Error('Missing accession date');
 
                 if (caseData.receiptDate) {
                     caseData.daysToReceipt = calculateBusinessDays(caseData.accessionDate, caseData.receiptDate);
-                    caseData.receiptLate = caseData.daysToReceipt > CONFIG.TARGET_RECEIPT;
+                    caseData.receiptLate = caseData.daysToReceipt > targets.receipt;
                 }
 
                 if (caseData.flowResultDate) {
                     caseData.daysToFlow = calculateBusinessDays(caseData.accessionDate, caseData.flowResultDate);
-                    caseData.flowLate = caseData.daysToFlow > CONFIG.TARGET_FLOW;
+                    caseData.flowLate = caseData.daysToFlow > targets.flow;
                 }
 
                 if (caseData.signoutDate) {
                     caseData.daysToSignout = calculateBusinessDays(caseData.accessionDate, caseData.signoutDate);
-                    caseData.signoutLate = caseData.daysToSignout > CONFIG.TARGET_SIGNOUT;
+                    caseData.signoutLate = caseData.daysToSignout > targets.signout;
                     caseData.isOutlier = caseData.daysToSignout > CONFIG.OUTLIER_THRESHOLD;
                     caseData.isPending = false;
                 } else {
@@ -1002,49 +971,8 @@
                     caseData.daysPending = calculateBusinessDays(caseData.accessionDate, today);
                 }
 
-                cases.push(caseData);
-            }
-
-            return cases;
-        }
-
-        function parseCSVLine(line) {
-            const values = [];
-            let current = '';
-            let inQuotes = false;
-
-            for (let char of line) {
-                if (char === '"') {
-                    inQuotes = !inQuotes;
-                } else if (char === ',' && !inQuotes) {
-                    values.push(current);
-                    current = '';
-                } else {
-                    current += char;
-                }
-            }
-            values.push(current);
-            return values;
-        }
-
-        function parseDate(str) {
-            if (!str) return null;
-            if (str.includes('/')) {
-                const parts = str.split('/');
-                if (parts.length === 3) {
-                    const month = parseInt(parts[0]) - 1;
-                    const day = parseInt(parts[1]);
-                    const year = parseInt(parts[2]);
-                    return new Date(year, month, day);
-                }
-            }
-            const date = new Date(str);
-            return isNaN(date.getTime()) ? null : date;
-        }
-
-        function normalizeCategory(cat) {
-            if (!cat) return 'Adult';
-            return cat.toLowerCase().includes('ped') ? 'Pediatric' : 'Adult';
+                return caseData;
+            });
         }
 
         function formatDateForInput(date) {
