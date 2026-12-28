@@ -127,11 +127,19 @@ async function render(message=''){
   const page=location.hash.slice(1),manage=['cases','settings'].includes(page)
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('current',a.hash===(manage?'#cases':'#dashboard')))
   if(manage || !$('#filters'))view.textContent='Loading…'
-  const d=await api(manage?'manage':'dashboard?'+new URLSearchParams({...range(),staff:filter.staff}))
+  let d
+  try{d=await api(manage?'manage':'dashboard?'+new URLSearchParams({...range(),staff:filter.staff}))
+  }catch(e){
+    if(seq!==n)return
+    view.innerHTML='<h2>Unavailable</h2><button id="retry">Try again</button>'
+    $('#retry').onclick=()=>render()
+    notice.textContent=e.message
+    return
+  }
   if(!d||seq!==n)return
   if(manage){state=d;page==='settings'?settings():management()}
   else dashboard(d)
-  notice.textContent=message
+  notice.textContent=d.preview?'Preview only · All figures are simulated. Case entry is disabled until the database is connected.':message
 }
 window.onhashchange=()=>render()
 window.onpageshow=e=>{if(e.persisted)render()}

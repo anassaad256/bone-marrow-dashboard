@@ -33,16 +33,46 @@ function summary(rows,targets){
 }
 const json=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store',...headers}})
 const error=(message,status=400)=>json({error:message},status)
+function dashboard(rows,staff,targets,today,q,preview){
+    const selected=rows.filter(r=>(!q.get('staff')||String(r.staff)===q.get('staff')) &&
+      r.accession>=(q.get('from')||'') && r.accession<=(q.get('to')||today))
+    for(const r of selected){
+      for(const k of ['receipt','flow','signout']) if(r[k]) r[k+'Days']=days(r.accession,r[k])
+      r.elapsed=r.signout? r.signoutDays:days(r.accession,today)
+    }
+    const stats=list=>summary(list,targets)
+    return json({preview,today,targets,staff,all:stats(selected),
+      groups:['Adult','Pediatric'].map(name=>({name,...stats(selected.filter(r=>r.age===name))})),
+      people:staff.filter(p=>!q.get('staff')||String(p.id)===q.get('staff')).map(p=>({name:p.name,...stats(selected.filter(r=>r.staff===p.id))})),
+      months:[...new Set(selected.map(r=>r.accession.slice(0,7)))].sort().map(name=>({name,...stats(selected.filter(r=>r.accession.startsWith(name)))}))})
+}
+
+// No persistence or private endpoints on an unbound preview.
+function sample(today,q){
+  const staff=[{id:1,name:'Pathologist 1',active:1},{id:2,name:'Dr. Schultz',active:1}]
+  const targets={receipt:1,flow:2,signout:3,outlier:7}
+  const date=n=>new Date(Date.parse(today)-n*day).toISOString().slice(0,10)
+  const rows=Array.from({length:120},(_,i)=>({
+    staff:1+i%2,age:i%5?'Adult':'Pediatric',accession:date(i),
+    receipt:i?date(i-1):'',flow:i>=2?date(i-2):'',
+    signout:i<4||i===8?'':date(i-(i>10 && i%17===0?11:2+i%4))
+  }))
+  return dashboard(rows,staff,targets,today,q,true)
+}
 let ready
 async function api(req,{DB,ACCESS_CODE},url){
-  if(!DB) return error('Database connection pending.',503)
+  const now=Date.now()
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Detroit'}).format(now)
+  if(!DB){
+    if(url.hostname.endsWith('.bone-marrow-dashboard.pages.dev') &&
+       url.pathname==='/api/dashboard' && req.method==='GET') return sample(today,url.searchParams)
+    return error('Case data unavailable. The Cloudflare database is not connected.',503)
+  }
   const sql=(q,...args)=>DB.prepare(q).bind(...args)
   if(!ready){
     for(const q of schema) await DB.prepare(q).run()
     ready=true
   }
-  const now=Date.now()
-  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Detroit'}).format(now)
   const path=url.pathname
   const post=req.method==='POST'
   if(!post && req.method!=='GET') return error('Unsupported method',405)
@@ -78,17 +108,7 @@ async function api(req,{DB,ACCESS_CODE},url){
       'SELECT age,staff,accession,receipt,flow,signout FROM cases':
       'SELECT * FROM cases ORDER BY accession DESC,id DESC').all()).results
     if(!publicView) return json({staff,targets,rows,today})
-    const selected=rows.filter(r=>(!q.get('staff')||String(r.staff)===q.get('staff')) &&
-      r.accession>=(q.get('from')||'') && r.accession<=(q.get('to')||today))
-    for(const r of selected){
-      for(const k of ['receipt','flow','signout']) if(r[k]) r[k+'Days']=days(r.accession,r[k])
-      r.elapsed=r.signout? r.signoutDays:days(r.accession,today)
-    }
-    const stats=list=>summary(list,targets)
-    return json({today,targets,staff,all:stats(selected),
-      groups:['Adult','Pediatric'].map(name=>({name,...stats(selected.filter(r=>r.age===name))})),
-      people:staff.filter(p=>!q.get('staff')||String(p.id)===q.get('staff')).map(p=>({name:p.name,...stats(selected.filter(r=>r.staff===p.id))})),
-      months:[...new Set(selected.map(r=>r.accession.slice(0,7)))].sort().map(name=>({name,...stats(selected.filter(r=>r.accession.startsWith(name)))}))})
+    return dashboard(rows,staff,targets,today,q,false)
   }
   if(!post) return error('Unknown endpoint',404)
   if(path==='/api/staff'){
