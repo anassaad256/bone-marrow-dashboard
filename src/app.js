@@ -1,3 +1,4 @@
+let demo=false
 const $=s=>document.querySelector(s)
 const view=$('#view'), notice=$('#notice'), modal=$('dialog'), editor=$('#editor')
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
@@ -9,8 +10,18 @@ const format=d=>d?new Date(d).toLocaleDateString('en-US',{timeZone:'UTC',month:'
 let status='Pending',search='',state,seq=0
 const options=(staff,id)=>staff.map(p=>`<option value="${p.id}" ${p.id==id?'selected':''}>${esc(p.name)}${p.active?'':' (inactive)'}</option>`).join('')
 async function api(path,data){
+  if(demo){
+    const value=sandbox(path,data)
+    if(!value)login()
+    return value
+  }
   const res=await fetch('/api/'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})
   const value=await res.json()
+  if(path==='manage' && value.preview && location.hostname.endsWith('.bone-marrow-dashboard.pages.dev')){
+    demo=true
+    document.getElementById('sample').textContent='Sample data only · Use code “preview” · Changes last in this tab only. Do not enter real cases.'
+    return api(path)
+  }
   if(res.status===401){login();return null}
   if(!res.ok) throw Error(value.error)
   return value
@@ -20,7 +31,7 @@ function login(){
   state=null
   modal.close()
   editor.innerHTML=''
-  view.innerHTML=`<section class="login"><h2>Case management</h2><form data-api="login"><label class="wide">Shared code<input class="wide" type="password" name="code" required autocomplete="off"></label><button class="primary wide">Unlock</button></form></section>`
+  view.innerHTML=`<section class="login"><h2>${location.hash==='#settings'?'Settings':'Case management'}</h2><form data-api="login"><label class="wide">Shared code<input class="wide" type="password" name="code" required autocomplete="off"></label><button class="primary wide">Unlock</button></form></section>`
   $('input').focus()
 }
 function management(){
@@ -55,7 +66,7 @@ function edit(r){
     <label class="wide">Case number<input name="number" maxlength="40" required value="${esc(r.number)}" autofocus autocomplete="off"></label>
     <label>Age group<select name="age" required><option value="">Choose group</option>${['Adult','Pediatric'].map(a=>`<option ${a===r.age?'selected':''}>${a}</option>`).join('')}</select></label>
     <label>Pathologist<select name="staff" required><option value="">Choose pathologist</option>${options(state.staff.filter(p=>p.active||p.id===r.staff),r.staff)}</select></label>
-    ${['accession',...keys].map(k=>`<label>${labels[k]}<input type="date" name="${k}" min="2026-12-28" max="${localDate()}" ${k==='accession'?'required':''} value="${r[k]||(k==='accession'?localDate():'')}"></label>`).join('')}
+    ${['accession',...keys].map(k=>`<label>${labels[k]}<input type="date" name="${k}" min="${demo?'2025-01-01':'2026-12-28'}" max="${localDate()}" ${k==='accession'?'required':''} value="${r[k]||(k==='accession'?localDate():'')}"></label>`).join('')}
     <p class="wide">Leave unfinished dates blank. Do not enter patient names or MRNs.</p><div class="error" role="alert"></div>
     <button type="button" id="cancel">Cancel</button><button class="primary">Save case</button>`
   $('#cancel').onclick=()=>modal.close()
@@ -89,7 +100,7 @@ async function render(message=''){
   state=null
   notice.textContent=''
   const page=location.hash.slice(1)
-  $('a[href="#cases"]').classList.add('current')
+  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('current',a.hash===(page==='settings'?'#settings':'#cases')))
   view.textContent='Loading…'
   let d
   try{d=await api('manage')

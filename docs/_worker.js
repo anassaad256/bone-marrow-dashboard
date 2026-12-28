@@ -189,7 +189,7 @@ function dashboard(rows,staff,targets,today,q,preview,details=preview){
             const pendingCases = cases.filter(c => c.isPending).sort((a, b) => b.daysPending - a.daysPending);
         const groups=[adultMetrics,pedsMetrics];
         if(!details) for(const g of groups) g.outlierCases=[];
-        return json({preview,targets,staff,groups,people:pathMetrics,
+        return json({preview,today,targets,staff,groups,people:pathMetrics,
             all:{total:cases.length,pending:pendingCases.length,
                 overdue:pendingCases.filter(c=>c.daysPending>CONFIG.TARGET_SIGNOUT).length},
             pending:details?pendingCases:undefined});
@@ -200,10 +200,11 @@ function sample(today,q){
   const targets={receipt:1,flow:2,signout:3,outlier:7}
   const date=n=>new Date(Date.parse(today)-n*day).toISOString().slice(0,10)
   const rows=Array.from({length:120},(_,i)=>({
-    number:'DEMO-'+(100+i),staff:1+i%2,age:i%5?'Adult':'Pediatric',accession:date(i),
+    id:i+1,number:'DEMO-'+(100+i),staff:1+i%2,age:i%5?'Adult':'Pediatric',accession:date(i),
     receipt:i?date(i-1):'',flow:i>=2?date(i-2):'',
     signout:i<4||i===8?'':date(i-(i>10 && i%17===0?11:2+i%4))
   }))
+  if(!q) return {rows,staff,targets}
   return dashboard(rows,staff,targets,today,q,true)
 }
 let ready
@@ -211,6 +212,7 @@ async function api(req,{DB,ACCESS_CODE},url){
   const now=Date.now()
   const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Detroit'}).format(now)
   if(!DB){
+    if(url.hostname.endsWith('.bone-marrow-dashboard.pages.dev') && url.pathname==='/api/manage' && req.method==='GET')return json({preview:true})
     if(url.hostname.endsWith('.bone-marrow-dashboard.pages.dev') &&
        url.pathname==='/api/dashboard' && req.method==='GET') return sample(today,url.searchParams)
     return error('Case data unavailable. The Cloudflare database is not connected.',503)

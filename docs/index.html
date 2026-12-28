@@ -662,7 +662,7 @@
         <div class="error-banner" id="error-banner"></div>
 
         <!-- Controls -->
-        <div class="controls" id="controls" style="display: none;">
+        <div class="controls" id="controls">
             <div class="controls-grid">
                 <div class="control-group">
                     <label>Date Range</label>
@@ -698,13 +698,16 @@
                     <button class="btn btn-secondary" id="print-btn">Print Dashboard</button>
                 </div>
                 <div class="control-group">
-                    <button class="btn btn-secondary" id="entry-btn">Case Management</button>
+                    <div style="display:flex;gap:5px">
+                        <a class="btn btn-secondary" style="text-align:center;text-decoration:none;padding:10px 8px;flex:1" href="/entry#cases">Case Management</a>
+                        <a class="btn btn-secondary" style="text-align:center;text-decoration:none;padding:10px 8px" href="/entry#settings">Settings</a>
+                    </div>
                 </div>
             </div>
         </div>
 
         <!-- Dashboard Grid -->
-        <div class="dashboard-grid" id="dashboard-grid">
+        <div class="dashboard-grid visible" id="dashboard-grid">
             <!-- Pending Cases (MOVED TO TOP) -->
             <div class="pending-section" id="pending-section">
                 <h3>
@@ -777,6 +780,585 @@
         <div class="spinner"></div>
     </div>
 
-    <script src="/dashboard.js"></script>
+    <script>
+(()=>{
+const json=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store',...headers}})
+const error=(message,status=400)=>json({error:message},status)
+const day=86400000
+// Original dashboard calculations from 1b87401. Run before stripping private data.
+function dashboard(rows,staff,targets,today,q,preview,details=preview){
+        const CONFIG = {
+            // TAT Targets (business days)
+            TARGET_RECEIPT: 1,      // Accession to Receipt
+            TARGET_FLOW: 2,         // Accession to Flow Result
+            TARGET_SIGNOUT: 3,      // Accession to Sign-out
+            OUTLIER_THRESHOLD: 7,   // TAT Outlier threshold
+
+            // Performance thresholds
+            TARGET_MET_PCT: 90,
+            NEAR_TARGET_PCT: 75,
+
+            // Refresh interval (1 hour in ms)
+            REFRESH_INTERVAL: 60 * 60 * 1000,
+
+            // Holidays (no work days)
+            HOLIDAYS: [
+                // 2026
+                '2026-01-01', '2026-05-25', '2026-07-03', '2026-09-07', '2026-11-26', '2026-12-25',
+                // 2027
+                '2027-01-01', '2027-05-31', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24',
+                // 2028
+                '2028-01-01', '2028-05-29', '2028-07-04', '2028-09-04', '2028-11-23', '2028-12-25',
+            ]
+        };
+        Object.assign(CONFIG,{TARGET_RECEIPT:targets.receipt,TARGET_FLOW:targets.flow,
+            TARGET_SIGNOUT:targets.signout,OUTLIER_THRESHOLD:targets.outlier});
+        const pathologists=staff.map(p=>p.name);
+        const cases=[];
+        const date=value=>value?new Date(value+'T00:00:00Z'):null;
+        const endDate=q.get('to')||today; const asOf=date(today);
+        for(const row of rows){
+            if(q.get('staff') && String(row.staff)!==q.get('staff')) continue;
+            if(row.accession<(q.get('from')||'')||row.accession>endDate) continue;
+            const caseData={
+                caseNumber:row.number, category:row.age, accessionDate:date(row.accession),
+                receiptDate:date(row.receipt), flowResultDate:date(row.flow), signoutDate:date(row.signout),
+                pathologist:staff.find(p=>p.id===row.staff).name
+            };
+            const today=asOf;
+                if (caseData.receiptDate) {
+                    caseData.daysToReceipt = calculateBusinessDays(caseData.accessionDate, caseData.receiptDate);
+                    caseData.receiptLate = caseData.daysToReceipt > CONFIG.TARGET_RECEIPT;
+                }
+
+                if (caseData.flowResultDate) {
+                    caseData.daysToFlow = calculateBusinessDays(caseData.accessionDate, caseData.flowResultDate);
+                    caseData.flowLate = caseData.daysToFlow > CONFIG.TARGET_FLOW;
+                }
+
+                if (caseData.signoutDate) {
+                    caseData.daysToSignout = calculateBusinessDays(caseData.accessionDate, caseData.signoutDate);
+                    caseData.signoutLate = caseData.daysToSignout > CONFIG.TARGET_SIGNOUT;
+                    caseData.isOutlier = caseData.daysToSignout > CONFIG.OUTLIER_THRESHOLD;
+                    caseData.isPending = false;
+                } else {
+                    caseData.isPending = true;
+                    caseData.daysPending = calculateBusinessDays(caseData.accessionDate, today);
+                }
+
+                cases.push(caseData);
+            }
+        function calculateBusinessDays(startDate, endDate) {
+            if (!startDate || !endDate) return null;
+
+            let count = 0;
+            const current = new Date(startDate);
+            current.setHours(0, 0, 0, 0);
+
+            const end = new Date(endDate);
+            end.setHours(0, 0, 0, 0);
+
+            while (current < end) {
+                current.setDate(current.getDate() + 1);
+                if (isBusinessDay(current)) {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
+        function isBusinessDay(date) {
+            const day = date.getDay();
+            if (day === 0 || day === 6) return false;
+            const dateStr = date.toISOString().split('T')[0];
+            if (CONFIG.HOLIDAYS.includes(dateStr)) return false;
+            return true;
+        }
+        // ============ METRICS CALCULATION ============
+        function calculateMetrics(cases, category) {
+            const filtered = cases.filter(c => c.category === category && !c.isPending);
+
+            if (filtered.length === 0) {
+                return {
+                    volume: 0,
+                    receiptMedian: 0, receiptPct: 0,
+                    flowMedian: 0, flowPct: 0,
+                    signoutMedian: 0, signoutP90: 0, signoutPct: 0,
+                    outlierCount: 0, outlierCases: []
+                };
+            }
+
+            const volume = filtered.length;
+
+            const receiptValues = filtered.map(c => c.daysToReceipt).filter(v => v != null);
+            const receiptMedian = median(receiptValues);
+            const receiptOnTime = receiptValues.filter(v => v <= CONFIG.TARGET_RECEIPT).length;
+            const receiptPct = receiptValues.length ? (receiptOnTime / receiptValues.length * 100) : 0;
+
+            const flowValues = filtered.map(c => c.daysToFlow).filter(v => v != null);
+            const flowMedian = median(flowValues);
+            const flowOnTime = flowValues.filter(v => v <= CONFIG.TARGET_FLOW).length;
+            const flowPct = flowValues.length ? (flowOnTime / flowValues.length * 100) : 0;
+
+            const signoutValues = filtered.map(c => c.daysToSignout).filter(v => v != null);
+            const signoutMedian = median(signoutValues);
+            const signoutP90 = percentile(signoutValues, 90);
+            const signoutOnTime = signoutValues.filter(v => v <= CONFIG.TARGET_SIGNOUT).length;
+            const signoutPct = signoutValues.length ? (signoutOnTime / signoutValues.length * 100) : 0;
+
+            const outlierCases = filtered.filter(c => c.isOutlier).map(c => c.caseNumber);
+
+            return {
+                volume,
+                receiptMedian: round(receiptMedian, 1),
+                receiptPct: round(receiptPct, 1),
+                flowMedian: round(flowMedian, 1),
+                flowPct: round(flowPct, 1),
+                signoutMedian: round(signoutMedian, 1),
+                signoutP90: round(signoutP90, 1),
+                signoutPct: round(signoutPct, 1),
+                outlierCount: outlierCases.length,
+                outlierCases
+            };
+        }
+
+        function calculatePathologistMetrics(cases) {
+            return pathologists.map(name => {
+                const pathCases = cases.filter(c => c.pathologist === name && !c.isPending);
+                const pending = cases.filter(c => c.pathologist === name && c.isPending);
+
+                return {
+                    name,
+                    completed: pathCases.length,
+                    pending: pending.length,
+                    medianTAT: median(pathCases.map(c => c.daysToSignout).filter(v => v != null)),
+                    outlierCount: pathCases.filter(c => c.isOutlier).length
+                };
+            });
+        }
+
+        // ============ HELPER FUNCTIONS ============
+        function median(arr) {
+            if (!arr.length) return 0;
+            const sorted = [...arr].sort((a, b) => a - b);
+            const mid = Math.floor(sorted.length / 2);
+            return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+        }
+
+        function percentile(arr, p) {
+            if (!arr.length) return 0;
+            const sorted = [...arr].sort((a, b) => a - b);
+            const k = (sorted.length - 1) * p / 100;
+            const f = Math.floor(k);
+            const c = Math.min(f + 1, sorted.length - 1);
+            return sorted[f] + (sorted[c] - sorted[f]) * (k - f);
+        }
+
+        function round(num, decimals) {
+            return Math.round(num * Math.pow(10, decimals)) / Math.pow(10, decimals);
+        }
+            const adultMetrics = calculateMetrics(cases, 'Adult');
+            const pedsMetrics = calculateMetrics(cases, 'Pediatric');
+            const pathMetrics = calculatePathologistMetrics(cases);
+            const pendingCases = cases.filter(c => c.isPending).sort((a, b) => b.daysPending - a.daysPending);
+        const groups=[adultMetrics,pedsMetrics];
+        if(!details) for(const g of groups) g.outlierCases=[];
+        return json({preview,today,targets,staff,groups,people:pathMetrics,
+            all:{total:cases.length,pending:pendingCases.length,
+                overdue:pendingCases.filter(c=>c.daysPending>CONFIG.TARGET_SIGNOUT).length},
+            pending:details?pendingCases:undefined});
+}
+// No persistence or private endpoints on an unbound preview.
+function sample(today,q){
+  const staff=[{id:1,name:'Pathologist 1',active:1},{id:2,name:'Dr. Schultz',active:1}]
+  const targets={receipt:1,flow:2,signout:3,outlier:7}
+  const date=n=>new Date(Date.parse(today)-n*day).toISOString().slice(0,10)
+  const rows=Array.from({length:120},(_,i)=>({
+    id:i+1,number:'DEMO-'+(100+i),staff:1+i%2,age:i%5?'Adult':'Pediatric',accession:date(i),
+    receipt:i?date(i-1):'',flow:i>=2?date(i-2):'',
+    signout:i<4||i===8?'':date(i-(i>10 && i%17===0?11:2+i%4))
+  }))
+  if(!q) return {rows,staff,targets}
+  return dashboard(rows,staff,targets,today,q,true)
+}
+// Synthetic preview, scoped to a single tab. Never used with a D1 binding.
+function sandbox(path,data){
+  const read=()=>JSON.parse(sessionStorage.getItem('marrow-demo'))
+  const db=read() || sample(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Detroit'}).format(Date.now()))
+  if(path==='login'){
+    if(data.code!=='preview') throw Error('Use the sample code shown above.')
+    sessionStorage.setItem('sample-access','yes')
+    return {}
+  }
+  if(path==='logout'){sessionStorage.removeItem('sample-access');return {}}
+  if(path==='manage')return sessionStorage.getItem('sample-access')?db:null
+  if(path==='staff'){
+    const name=data.name.trim(),id=Number(data.id)
+    if(!name||db.staff.some(p=>p.id!==id&&p.name.toLowerCase()===name.toLowerCase())) throw Error('Choose a unique name.')
+    if(id)Object.assign(db.staff.find(p=>p.id===id),{name,active:+!!data.active})
+    else db.staff.push({id:db.staff.length+1,name,active:1})
+    if(!db.staff.some(p=>p.active))throw Error('Keep at least one active pathologist.')
+  }
+  if(path==='targets'){
+    for(const k of Object.keys(db.targets))db.targets[k]=Number(data[k])
+    if(db.targets.outlier<db.targets.signout)throw Error('Check outlier threshold.')
+  }
+  if(path==='case'){
+    const id=Number(data.id), number=data.number.trim().toUpperCase()
+    if(!number || db.rows.some(r=>r.number===number&&r.id!==id))throw Error('Enter a unique case number.')
+    if([data.flow,data.receipt,data.signout].some(v=>v&&v<data.accession)) throw Error('Check dates.')
+    const row={...data,number,staff:Number(data.staff),id:id||db.rows.length+1}
+    if(id)Object.assign(db.rows.find(r=>r.id===id),row)
+    else db.rows.unshift(row)
+  }
+  sessionStorage.setItem('marrow-demo',JSON.stringify(db))
+  return {}
+}
+
+        const CONFIG = {
+            // TAT Targets (business days)
+            TARGET_RECEIPT: 1,      // Accession to Receipt
+            TARGET_FLOW: 2,         // Accession to Flow Result
+            TARGET_SIGNOUT: 3,      // Accession to Sign-out
+            OUTLIER_THRESHOLD: 7,   // TAT Outlier threshold
+
+            // Performance thresholds
+            TARGET_MET_PCT: 90,
+            NEAR_TARGET_PCT: 75,
+
+            // Refresh interval (1 hour in ms)
+            REFRESH_INTERVAL: 60 * 60 * 1000,
+
+            // Holidays (no work days)
+            HOLIDAYS: [
+                // 2026
+                '2026-01-01', '2026-05-25', '2026-07-03', '2026-09-07', '2026-11-26', '2026-12-25',
+                // 2027
+                '2027-01-01', '2027-05-31', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24',
+                // 2028
+                '2028-01-01', '2028-05-29', '2028-07-04', '2028-09-04', '2028-11-23', '2028-12-25',
+            ]
+        };
+
+        // ============ STATE ============
+        let refreshTimer = null;
+
+        // ============ DOM ELEMENTS ============
+        const elements = {
+
+            controls: document.getElementById('controls'),
+            dashboardGrid: document.getElementById('dashboard-grid'),
+
+
+            refreshBtn: document.getElementById('refresh-btn'),
+            printBtn: document.getElementById('print-btn'),
+            dateRange: document.getElementById('date-range'),
+            customStartGroup: document.getElementById('custom-start-group'),
+            customEndGroup: document.getElementById('custom-end-group'),
+            customStart: document.getElementById('custom-start'),
+            customEnd: document.getElementById('custom-end'),
+            pathologistFilter: document.getElementById('pathologist-filter'),
+            statusDot: document.getElementById('status-dot'),
+            statusText: document.getElementById('status-text'),
+            lastUpdated: document.getElementById('last-updated'),
+            errorBanner: document.getElementById('error-banner'),
+            loadingOverlay: document.getElementById('loading-overlay'),
+            metricsRow: document.getElementById('metrics-row'),
+            pathologistGrid: document.getElementById('pathologist-grid'),
+            pendingTbody: document.getElementById('pending-tbody'),
+            pendingCount: document.getElementById('pending-count'),
+            noPending: document.getElementById('no-pending')
+        };
+
+        // ============ INITIALIZATION ============
+        function init() {
+            elements.refreshBtn.addEventListener('click', () => fetchData());
+            elements.printBtn.addEventListener('click', () => window.print());
+            elements.dateRange.addEventListener('change', handleDateRangeChange);
+            elements.pathologistFilter.addEventListener('change', () => renderDashboard());
+            elements.customStart.addEventListener('change', () => renderDashboard());
+            elements.customEnd.addEventListener('change', () => renderDashboard());
+
+            const today = new Date();
+            const thirtyDaysAgo = new Date(today);
+            thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+            elements.customEnd.value = formatDateForInput(today);
+            elements.customStart.value = formatDateForInput(thirtyDaysAgo);
+
+            showDashboard();
+            fetchData();
+            startAutoRefresh();
+        }
+        function showDashboard() {
+
+            elements.controls.style.display = 'block';
+            elements.dashboardGrid.classList.add('visible');
+        }
+
+        function showLoading(show) {
+            elements.loadingOverlay.classList.toggle('visible', show);
+        }
+
+        function showError(message) {
+            elements.errorBanner.textContent = message;
+            elements.errorBanner.classList.add('visible');
+            setStatus('error', 'Error');
+        }
+
+        function hideError() {
+            elements.errorBanner.classList.remove('visible');
+        }
+
+        function setStatus(status, text) {
+            elements.statusDot.className = 'status-dot ' + status;
+            elements.statusText.textContent = text;
+        }
+
+        function handleDateRangeChange() {
+            const isCustom = elements.dateRange.value === 'custom';
+            elements.customStartGroup.style.display = isCustom ? 'flex' : 'none';
+            elements.customEndGroup.style.display = isCustom ? 'flex' : 'none';
+            renderDashboard();
+        }
+
+        const escapeText = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;');
+        function renderDashboard() { fetchData(); }
+        async function fetchData() {
+            showLoading(true);
+            hideError();
+            setStatus('loading', 'Updating...');
+
+
+            try {
+                const range = elements.dateRange.value;
+                const date = new Date();
+                let from, to = formatDateForInput(date);
+                if (range === 'custom') {
+                    from = elements.customStart.value;
+                    to = elements.customEnd.value;
+                } else {
+                    if (range === 'last_month') {
+                        date.setDate(0);
+                        to = formatDateForInput(date);
+                        date.setDate(1);
+                    } else if (range === 'this_month') date.setDate(1);
+                    else date.setDate(date.getDate() - Number(range) + 1);
+                    from = formatDateForInput(date);
+                }
+                const select = elements.pathologistFilter;
+                const staff = select.value === 'all' ? '' : select.value;
+                const query=new URLSearchParams({from,to,staff});
+                const response = await fetch('/api/dashboard?' + query,{signal:AbortSignal.timeout(15000)});
+                let data = await response.json();
+                if(data.preview && typeof sandbox==='function'){
+                    const draft=JSON.parse(sessionStorage.getItem('marrow-demo'));
+                    if(draft) data=await dashboard(draft.rows,draft.staff,draft.targets,data.today,query,true).json();
+                }
+                if (!response.ok) throw Error(data.error);
+                select.replaceChildren(new Option('All Pathologists','all'),...data.staff.map(p=>new Option(p.name,p.id)));
+                select.value = staff || 'all';
+                const t=data.targets;
+                Object.assign(CONFIG,{TARGET_RECEIPT:t.receipt,TARGET_FLOW:t.flow,TARGET_SIGNOUT:t.signout,OUTLIER_THRESHOLD:t.outlier});
+                setStatus('connected',data.preview?'Preview · Simulated data':'Connected');
+                elements.lastUpdated.textContent = 'Updated: ' + new Date().toLocaleTimeString();
+                for(const group of data.groups) group.outlierCases=group.outlierCases.map(escapeText);
+                renderMetricCards(...data.groups);
+                renderPathologistSection(data.people.map(p=>({...p,name:escapeText(p.name)})));
+                renderPendingCases((data.pending||[]).map(c=>({...c,
+                    category:escapeText(c.category),caseNumber:escapeText(c.caseNumber),pathologist:escapeText(c.pathologist),
+                    accessionDate:new Date(c.accessionDate.slice(0,10)+'T00:00:00')
+                })));
+                if (!data.pending && data.all.pending) {
+                    elements.pendingCount.textContent=data.all.pending;
+                    elements.pendingCount.classList.remove('zero');
+                    elements.noPending.textContent=data.all.overdue+' overdue · Open Case Management to view case details.';
+                } else elements.noPending.textContent='No pending cases - all caught up!';
+            } catch (err) {
+                showError(err.message);
+            } finally { showLoading(false); }
+        }
+        window.addEventListener('pageshow',e=>{ if(e.persisted) location.reload(); });
+        function startAutoRefresh() {
+            stopAutoRefresh();
+            refreshTimer = setInterval(fetchData, CONFIG.REFRESH_INTERVAL);
+        }
+
+        function stopAutoRefresh() {
+            if (refreshTimer) {
+                clearInterval(refreshTimer);
+                refreshTimer = null;
+            }
+        }
+        function formatDateForInput(date) {
+            return new Intl.DateTimeFormat('sv-SE').format(date);
+        }
+        function round(num, decimals) {
+            return Math.round(num * Math.pow(10, decimals)) / Math.pow(10, decimals);
+        }
+
+        function getStatus(pct) {
+            if (pct >= CONFIG.TARGET_MET_PCT) return 'good';
+            if (pct >= CONFIG.NEAR_TARGET_PCT) return 'warning';
+            return 'alert';
+        }
+
+        function formatDate(date) {
+            if (!date) return '-';
+            return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        }
+
+        // ============ RENDERING ============
+        function renderMetricCards(adult, peds) {
+            elements.metricsRow.innerHTML = `
+                ${renderMetricCard('Adult Bone Marrow', 'adult', adult)}
+                ${renderMetricCard('Pediatric Bone Marrow', 'pediatric', peds)}
+            `;
+        }
+
+        function renderMetricCard(title, className, m) {
+            return `
+                <div class="metric-card ${className}">
+                    <div class="metric-card-header">${title}</div>
+                    <div class="metric-card-body">
+                        <div class="volume-display">
+                            <div class="volume-number">${m.volume}</div>
+                            <div class="volume-label">Completed Cases</div>
+                        </div>
+
+                        <div class="metric-section">
+                            <div class="metric-section-title">Time to Receipt</div>
+                            <div class="metric-item">
+                                <span class="metric-item-label">Median</span>
+                                <span class="metric-item-value">${m.receiptMedian} days</span>
+                            </div>
+                            <div class="metric-item highlight">
+                                <span class="metric-item-label">Within ${CONFIG.TARGET_RECEIPT} day target</span>
+                                <span class="metric-item-value ${getStatus(m.receiptPct)}">${m.receiptPct}%</span>
+                            </div>
+                        </div>
+
+                        <div class="metric-section">
+                            <div class="metric-section-title">Time to Flow Result</div>
+                            <div class="metric-item">
+                                <span class="metric-item-label">Median</span>
+                                <span class="metric-item-value">${m.flowMedian} days</span>
+                            </div>
+                            <div class="metric-item highlight">
+                                <span class="metric-item-label">Within ${CONFIG.TARGET_FLOW} day target</span>
+                                <span class="metric-item-value ${getStatus(m.flowPct)}">${m.flowPct}%</span>
+                            </div>
+                        </div>
+
+                        <div class="metric-section">
+                            <div class="metric-section-title">Time to Sign-out</div>
+                            <div class="metric-item">
+                                <span class="metric-item-label">Median</span>
+                                <span class="metric-item-value">${m.signoutMedian} days</span>
+                            </div>
+                            <div class="metric-item">
+                                <span class="metric-item-label">90th Percentile</span>
+                                <span class="metric-item-value">${m.signoutP90} days</span>
+                            </div>
+                            <div class="metric-item highlight">
+                                <span class="metric-item-label">Within ${CONFIG.TARGET_SIGNOUT} day target</span>
+                                <span class="metric-item-value ${getStatus(m.signoutPct)}">${m.signoutPct}%</span>
+                            </div>
+                            <div class="progress-bar">
+                                <div class="progress-fill ${getStatus(m.signoutPct)}" style="width: ${Math.min(m.signoutPct, 100)}%"></div>
+                            </div>
+                        </div>
+
+                        <div class="metric-section" style="border-bottom: none;">
+                            <div class="outlier-display ${m.outlierCount > 0 ? 'has-outliers' : ''}">
+                                <div class="outlier-count ${m.outlierCount > 0 ? 'alert' : 'good'}">${m.outlierCount}</div>
+                                <div class="outlier-label">TAT Outliers (>${CONFIG.OUTLIER_THRESHOLD} days)</div>
+                                ${m.outlierCases.length > 0 ? `
+                                    <div class="outlier-cases">${m.outlierCases.join(', ')}</div>
+                                ` : ''}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderPathologistSection(pathMetrics) {
+            elements.pathologistGrid.innerHTML = pathMetrics.map(p => `
+                <div class="pathologist-card">
+                    <div class="pathologist-name">${p.name}</div>
+                    <div class="pathologist-stat">
+                        <span>Completed</span>
+                        <span>${p.completed}</span>
+                    </div>
+                    <div class="pathologist-stat">
+                        <span>Pending</span>
+                        <span style="color: ${p.pending > 0 ? '#e53e3e' : '#38a169'}">${p.pending}</span>
+                    </div>
+                    <div class="pathologist-stat">
+                        <span>Median TAT</span>
+                        <span>${p.medianTAT ? round(p.medianTAT, 1) + ' days' : '-'}</span>
+                    </div>
+                    <div class="pathologist-stat">
+                        <span>Outliers (>${CONFIG.OUTLIER_THRESHOLD}d)</span>
+                        <span style="color: ${p.outlierCount > 0 ? '#e53e3e' : '#38a169'}">${p.outlierCount}</span>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function renderPendingCases(pendingCases) {
+            elements.pendingCount.textContent = pendingCases.length;
+            elements.pendingCount.classList.toggle('zero', pendingCases.length === 0);
+
+            if (pendingCases.length === 0) {
+                elements.pendingTbody.innerHTML = '';
+                elements.noPending.style.display = 'block';
+                return;
+            }
+
+            elements.noPending.style.display = 'none';
+            elements.pendingTbody.innerHTML = pendingCases.map(c => {
+                const isLate = c.daysPending > CONFIG.TARGET_SIGNOUT;
+
+                // Receipt: show days with color based on target
+                let receiptDisplay;
+                if (c.receiptDate) {
+                    const receiptColor = c.receiptLate ? '#e53e3e' : '#38a169';
+                    receiptDisplay = `<span style="color: ${receiptColor}; font-weight: 600;">${c.daysToReceipt} day${c.daysToReceipt !== 1 ? 's' : ''}</span>`;
+                } else {
+                    receiptDisplay = '<span style="color:#718096">Pending</span>';
+                }
+
+                // Flow: show days with color based on target
+                let flowDisplay;
+                if (c.flowResultDate) {
+                    const flowColor = c.flowLate ? '#e53e3e' : '#38a169';
+                    flowDisplay = `<span style="color: ${flowColor}; font-weight: 600;">${c.daysToFlow} day${c.daysToFlow !== 1 ? 's' : ''}</span>`;
+                } else {
+                    flowDisplay = '<span style="color:#718096">Pending</span>';
+                }
+
+                return `
+                    <tr>
+                        <td><strong>${c.caseNumber}</strong></td>
+                        <td>${c.category}</td>
+                        <td>${c.pathologist}</td>
+                        <td>${formatDate(c.accessionDate)}</td>
+                        <td>${receiptDisplay}</td>
+                        <td>${flowDisplay}</td>
+                        <td style="color: ${isLate ? '#e53e3e' : '#2d3748'}; font-weight: 600;">
+                            ${c.daysPending} day${c.daysPending !== 1 ? 's' : ''} ${isLate ? '<span class="late-flag">LATE</span>' : ''}
+                        </td>
+                        <td>${isLate ? '<span class="late-flag">Overdue</span>' : '<span class="on-time-flag">On Track</span>'}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        // ============ START ============
+        init();
+})();
+</script>
 </body>
 </html>

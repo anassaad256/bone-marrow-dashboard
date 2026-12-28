@@ -10,3 +10,7 @@ Cloudflare Pages advanced mode. Publish the docs directory, with no build step. 
 Run node test.mjs with Node 24 for isolated SQLite tests. Holiday dates follow the previous dashboard through 2028. Review them annually. The service uses Eastern dates, counts business days after accession, and accepts accessions from December 28, 2026 onward.
 
 The dashboard is public, including staff names and aggregate metrics for small groups. Use only approved non-identifying tracking IDs. A shared code offers no individual attribution. Sessions expire after 12 hours or on lock. To revoke all sessions, delete rows from sessions in D1. Changing the code alone does not clear existing sessions. Review hosting, access and data policies before clinical use. The old spreadsheet and its published link are independent of this deployment.
+
+## Editing pages
+
+Edit src/ and docs/_worker.js, run node build.mjs, then node test.mjs. Commit the generated HTML and CSP headers together. No build command is required on Pages. Unbound project preview hosts serve synthetic data and enable an isolated sample editor in session storage. It uses a separate public demo code. Production requires DB and ACCESS_CODE and has no sample fallback.

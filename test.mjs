@@ -50,7 +50,7 @@ await call('manage',null,401)
 console.log('API checks passed')
 const preview='https://case-management-d1.bone-marrow-dashboard.pages.dev/api/'
 const unbound=url=>worker.fetch(new Request(url),{})
-assert.equal((await unbound(preview+'manage')).status,503)
+assert.deepEqual(await (await unbound(preview+'manage')).json(),{preview:true})
 assert.equal((await unbound('https://bone-marrow-dashboard.pages.dev/api/dashboard')).status,503)
 const demo=await (await unbound(preview+'dashboard?from=2026-12-30')).json()
 assert.equal(demo.preview,true)

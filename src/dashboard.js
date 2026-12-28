@@ -33,7 +33,6 @@
             dashboardGrid: document.getElementById('dashboard-grid'),
 
 
-            entryBtn: document.getElementById('entry-btn'),
             refreshBtn: document.getElementById('refresh-btn'),
             printBtn: document.getElementById('print-btn'),
             dateRange: document.getElementById('date-range'),
@@ -56,7 +55,6 @@
 
         // ============ INITIALIZATION ============
         function init() {
-            elements.entryBtn.onclick = () => location.assign('/entry#cases');
             elements.refreshBtn.addEventListener('click', () => fetchData());
             elements.printBtn.addEventListener('click', () => window.print());
             elements.dateRange.addEventListener('change', handleDateRangeChange);
@@ -132,8 +130,13 @@
                 }
                 const select = elements.pathologistFilter;
                 const staff = select.value === 'all' ? '' : select.value;
-                const response = await fetch('/api/dashboard?' + new URLSearchParams({from,to,staff}));
-                const data = await response.json();
+                const query=new URLSearchParams({from,to,staff});
+                const response = await fetch('/api/dashboard?' + query,{signal:AbortSignal.timeout(15000)});
+                let data = await response.json();
+                if(data.preview && typeof sandbox==='function'){
+                    const draft=JSON.parse(sessionStorage.getItem('marrow-demo'));
+                    if(draft) data=await dashboard(draft.rows,draft.staff,draft.targets,data.today,query,true).json();
+                }
                 if (!response.ok) throw Error(data.error);
                 select.replaceChildren(new Option('All Pathologists','all'),...data.staff.map(p=>new Option(p.name,p.id)));
                 select.value = staff || 'all';
@@ -145,7 +148,7 @@
                 renderMetricCards(...data.groups);
                 renderPathologistSection(data.people.map(p=>({...p,name:escapeText(p.name)})));
                 renderPendingCases((data.pending||[]).map(c=>({...c,
-                    caseNumber:escapeText(c.caseNumber),pathologist:escapeText(c.pathologist),
+                    category:escapeText(c.category),caseNumber:escapeText(c.caseNumber),pathologist:escapeText(c.pathologist),
                     accessionDate:new Date(c.accessionDate.slice(0,10)+'T00:00:00')
                 })));
                 if (!data.pending && data.all.pending) {
