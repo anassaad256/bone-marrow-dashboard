@@ -914,11 +914,12 @@
                 const names = new Map(staff.map(p=>[p.id,p.name]));
                 const assigned = new Set(cases.map(c=>c.staff));
                 pathologists = staff.filter(p=>p.active || assigned.has(p.id)).map(p=>p.name);
+                if(cases.some(c=>c.staff==null))pathologists.push('Unassigned');
                 const filter = elements.pathologistFilter, previous = filter.value;
                 filter.replaceChildren(new Option('All Pathologists','all'),...pathologists.map(n=>new Option(n,n)));
                 filter.value = pathologists.includes(previous)?previous:'all';
                 const localDate = d => d ? d.slice(5,7)+'/'+d.slice(8)+'/'+d.slice(0,4) : '';
-                const rows = cases.map(c=>[c.number,c.age,...[c.accession,c.receipt,c.flow,c.signout].map(localDate),names.get(c.staff)].join(','));
+                const rows = cases.map(c=>[c.number,c.age,...[c.accession,c.receipt,c.flow,c.signout].map(localDate),(names.get(c.staff)||'Unassigned')].join(','));
                 allCases = parseCSV(['case_number,category,accession,receipt,flow_date,signout,pathologist',...rows].join('\n'));
 
                 setStatus('connected', 'Connected');

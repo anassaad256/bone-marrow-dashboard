@@ -103,9 +103,9 @@ td input,td select{padding-block:7px}
 </style>
 <main>
 <header><div class="row"><span class="logo"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="1.6" fill="white"/><circle cx="17" cy="15" r="4.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="5" r="2"/></svg></span><div><strong>Bone Marrow Service</strong><br><small>Hematopathology Section | DMC/WSU</small></div></div>
-<nav><a href="/">Dashboard</a><a href="#cases" id="casesLink">Case Management</a><a href="#settings" id="settingsLink">Settings</a><button id="lock" hidden>Lock</button></nav></header>
+<nav><a href="/" id="dashboardLink">Dashboard</a><a href="#cases" id="casesLink">Case Management</a><a href="#settings" id="settingsLink">Settings</a></nav></header>
 <div id="msg" role="status"></div>
-<section class="panel" id="login" hidden><h2>Staff access</h2><p>Enter the shared code to manage cases and settings.</p><form><input type="password" aria-label="Access code" placeholder="Access code" required autocomplete="off"><button class="primary">Unlock</button></form></section>
+<section class="panel" id="login" hidden><h2>Staff access</h2><p>Enter the shared code to manage cases and settings.</p><form><input type="password" aria-label="Access code" placeholder="Access code" required autocomplete="off"><button class="primary" type="button">Unlock</button></form><p id="unlockError" role="alert" style="color:#9e2631;margin-bottom:0" hidden></p></section>
 <div id="app"></div></main>
 <script>
 /*shared*/

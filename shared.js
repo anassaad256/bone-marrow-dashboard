@@ -14,7 +14,7 @@ function check(r){
   if(d<prev)return [k,'Check date order. Use accession, receipt, flow, then sign-out.']
   prev=d
  }
- if(!Number.isInteger(r.staff)||!r.staff)return ['staff','Choose a pathologist.']
+ if(r.staff!=null&&(!Number.isInteger(r.staff)||r.staff<=0))return ['staff','Choose a valid pathologist or leave unassigned.']
 }
 function coding(r,types){
  const m=r.number.match(/^([A-Z]{1,10})(\d{2})-([1-9]\d{0,8})$/)

@@ -14,9 +14,9 @@ with sync_playwright() as w:
  p.wait_for_selector('#status-text:text("Connected")')
  dash=p.context.new_page();dash.goto(url);dash.wait_for_selector('#status-text:text("Connected")')
  p.click('text=Case Management')
- p.fill('input[type=password]','wrong');p.click('text=Unlock');p.wait_for_selector('#msg:text("Incorrect")')
+ p.fill('input[type=password]','wrong');p.click('text=Unlock');p.wait_for_selector('#unlockError:text("Incorrect")')
  p.fill('input[type=password]',open(".dev.vars").read().strip().split("=",1)[1]);p.click('text=Unlock')
- p.wait_for_selector('#add')
+ p.wait_for_selector('.quick')
  state=lambda:p.evaluate("fetch('/api/state').then(r=>r.json())")
  def saved():
   p.wait_for_function('document.querySelector("#sync")?.textContent.includes("All changes saved")')
@@ -35,7 +35,7 @@ with sync_playwright() as w:
  start=time.time();code('BKI');assign();print('two clicks incl. local save',round(time.time()-start,3))
  n='BKI'+year+'-1'
  dash.wait_for_selector('#pending-tbody:has-text("'+n+'")',timeout=3000)
- p.reload();p.wait_for_selector('#add')
+ p.reload();p.wait_for_selector('.quick')
  p.click('td:nth-child(4) button');p.click('td:nth-child(5) button');saved()
  assert all(state()['cases'][0][k] for k in ['receipt','flow'])
  p.fill('td:nth-child(6) input','02/30/2026');p.wait_for_selector('td.error:visible')
@@ -51,24 +51,32 @@ with sync_playwright() as w:
  p.locator('.grid form input').first.fill('Dr. Test');p.locator('.grid form .primary').first.click();p.wait_for_timeout(240)
  p.locator('button:text("Deactivate")').first.click();p.wait_for_timeout(280)
  assert state()['staff'][0]['active']==0 and state()['staff'][0]['name']=='Dr. Test'
- p.click('#casesLink');p.wait_for_selector('#add')
+ p.click('#casesLink');p.wait_for_selector('.quick')
  code('BH');assert p.locator('.draft .assign button').count()==1;assign()
  record=state()['cases'][0]
  def post(r):return p.request.post(api+'case',headers={'Origin':url,'Cookie':'bm_session='+p.context.cookies()[0]['value']},data=r).status
  assert post({**record,'age':'Pediatric'})==400
  assert post({**record,'id':None})==409
  assert post(record)==200 and post(record)==409
- p.reload();p.wait_for_selector('#add')
+ p.reload();p.wait_for_selector('.quick')
  p.route('**/api/case',lambda route:route.abort())
  p.click('td:nth-child(4) button');p.wait_for_selector('td.error:visible');p.unroute('**/api/case')
  p.click('td button:text("Save")');saved()
  assert state()['cases'][0]['receipt']
+ # Save an unassigned case, update assignment and clear it.
+ code('BG')
+ p.locator('.draft button:text-is("Save")').click();saved()
+ assert state()['cases'][0]['staff'] is None
+ p.locator('tbody tr:visible').first.locator('select').select_option('2');saved()
+ assert state()['cases'][0]['staff']==2
+ p.locator('tbody tr:visible').first.locator('select').select_option('');saved()
+ assert state()['cases'][0]['staff'] is None
  # PASTE
  p.click('[data-code=SC]')
  p.locator('.draft td:first-child input').evaluate("""x=>{const d=new DataTransfer();d.setData('text/plain','SC25-301\\tPediatric\\t12/14/25\\t\\t\\t\\tDr. Schultz\\nBKI25-99\\tAdult\\t12/12/25\\t\\t\\t\\tDr. Schultz');x.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}))}""")
  p.click('button:text("Save pasted rows")');saved()
  assert {'SC25-301','BKI25-99'} <= {r['number'] for r in state()['cases']}
- p.click('#lock');p.wait_for_selector('#login:visible')
+ p.click('#dashboardLink');p.wait_for_selector('#status-text:text("Connected")');p.click('text=Case Management');p.wait_for_selector('#login:visible')
  assert p.request.get(api+'state').status==401
  assert not errors,errors
  print('All workflow checks passed')
@@ -95,7 +103,7 @@ with sync_playwright() as w:
   assert old.locator('#dashboard-grid').inner_html()==new.locator('#dashboard-grid').inner_html(),interval
  print('Identical dashboard HTML in four filter combinations, 458 synthetic rows')
  new.route('**/api/state',lambda route:route.fulfill(json={**fixture,'types':[{'prefix':'SC','age':'Pediatric'},{'prefix':'BKI','age':'Adult'}]}))
- start=time.time();new.goto(url+'/manage');new.wait_for_selector('#add')
+ start=time.time();new.goto(url+'/manage');new.wait_for_selector('.quick')
  print('458-row render (s)',round(time.time()-start,3))
  new.click('[data-filter=all]');start=time.time();new.fill('#search','BKI');assert new.locator('tbody tr:visible').count()==229
  print('Search and count (s)',round(time.time()-start,3))
