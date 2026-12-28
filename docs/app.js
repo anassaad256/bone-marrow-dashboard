@@ -6,7 +6,7 @@ const labels={receipt:'Receipt',flow:'Flow result',signout:'Sign-out',outlier:'O
 const localDate=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Detroit'}).format(new Date())
 const iso=d=>d.toISOString().slice(0,10)
 const format=d=>d?new Date(d).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'2-digit'}):'—'
-let filter={period:'30',staff:''},status='Pending',search='',state,seq=0
+let status='Pending',search='',state,seq=0
 const options=(staff,id)=>staff.map(p=>`<option value="${p.id}" ${p.id==id?'selected':''}>${esc(p.name)}${p.active?'':' (inactive)'}</option>`).join('')
 async function api(path,data){
   const res=await fetch('/api/'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})
@@ -15,43 +15,7 @@ async function api(path,data){
   if(!res.ok) throw Error(value.error)
   return value
 }
-function range(){
-  const now=localDate(), d=new Date(now)
-  let from='',to=now
-  if(filter.period==='custom') return {from:filter.from||'',to:filter.to||now}
-  if(['month','last'].includes(filter.period)){
-    d.setUTCDate(1)
-    if(filter.period==='last'){
-      to=iso(new Date(+d-86400000))
-      d.setUTCMonth(d.getUTCMonth()-1)
-    }
-    from=iso(d)
-  }else if(+filter.period) from=iso(new Date(+d-(filter.period-1)*86400000))
-  return {from,to}
-}
-const percent=v=>v===null?'—':`<span class="${v>=90?'good':v<75?'low':''}">${v}%</span>`
 const table=(title,headers,rows)=>`<section><h2>${title}</h2><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')||`<tr><td colspan="${headers.length}">No cases in this selection.</td></tr>`}</tbody></table></section>`
-function dashboard(d){
-  const {all,targets}=d
-  const periods=[['30','Last 30 days'],['month','This month'],['last','Last month'],['60','Last 60 days'],['90','Last 90 days'],['180','Last 180 days'],['365','Last year'],['all','All dates'],['custom','Custom range']]
-  const breakdown=(title,label,list)=>table(title,[label,'Signed out','Pending','Median TAT','90th percentile','On time','Outliers'],list.map(r=>`<tr><td>${esc(r.name)}</td><td>${r.done}</td><td>${r.pending}</td><td>${r.signout.median??'—'}</td><td>${r.signout.p90??'—'}</td><td>${r.signout.n?`<meter max="100" value="${r.signout.pct}"></meter>`:''}${percent(r.signout.pct)}</td><td>${r.outliers}</td></tr>`))
-  view.innerHTML=`<div class="row"><div><h1>Turnaround time</h1><p>By accession date · Updated ${new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}</p></div>
-    <form id="filters"><label>Period<select name="period">${periods.map(([v,n])=>`<option value="${v}" ${v===filter.period?'selected':''}>${n}</option>`).join('')}</select></label>
-    ${filter.period==='custom'?['from','to'].map(k=>`<label>${k==='from'?'From':'To'}<input type="date" name="${k}" value="${filter[k]||''}"></label>`).join(''):''}
-    <label>Pathologist<select name="staff"><option value="">All pathologists</option>${options(d.staff,filter.staff)}</select></label><button>Refresh</button></form></div>
-    <div class="grid">${[['Total cases',all.total],['Signed out',all.done],['Pending',all.pending],['Pending over target',all.overdue]].map(([name,n])=>`<article><small>${name}</small><b>${n}</b></article>`).join('')}</div>
-    ${table('Milestones by age group',['Milestone','Target','Adult median','On time','Pediatric median','On time'],keys.map(k=>`<tr><td>${labels[k]}</td><td>≤ ${targets[k]} d</td>${d.groups.map(g=>`<td>${g[k].median??'—'} <small>(n=${g[k].n})</small></td><td>${percent(g[k].pct)}</td>`).join('')}</tr>`))}
-    ${breakdown('Sign-out by age group','Group',d.groups)}
-    ${breakdown('Pathologist performance','Pathologist',d.people)}
-    ${breakdown('Monthly trend','Month',d.months.reverse())}
-    <p>Business days from accession, excluding weekends and lab holidays. Milestone statistics include signed-out cases with a recorded date. Outliers exceed ${targets.outlier} business days.</p>`
-  $('#filters').onchange=$('#filters').onsubmit=e=>{
-    e.preventDefault()
-    filter=Object.fromEntries(new FormData($('#filters')))
-    if(filter.from && filter.to && filter.from>filter.to){notice.textContent='Check the date range.';return}
-    render()
-  }
-}
 function login(){
   state=null
   modal.close()
@@ -124,11 +88,11 @@ async function render(message=''){
   editor.innerHTML=''
   state=null
   notice.textContent=''
-  const page=location.hash.slice(1),manage=['cases','settings'].includes(page)
-  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('current',a.hash===(manage?'#cases':'#dashboard')))
-  if(manage || !$('#filters'))view.textContent='Loading…'
+  const page=location.hash.slice(1)
+  $('a[href="#cases"]').classList.add('current')
+  view.textContent='Loading…'
   let d
-  try{d=await api(manage?'manage':'dashboard?'+new URLSearchParams({...range(),staff:filter.staff}))
+  try{d=await api('manage')
   }catch(e){
     if(seq!==n)return
     view.innerHTML='<h2>Unavailable</h2><button id="retry">Try again</button>'
@@ -137,11 +101,10 @@ async function render(message=''){
     return
   }
   if(!d||seq!==n)return
-  if(manage){state=d;page==='settings'?settings():management()}
-  else dashboard(d)
-  notice.textContent=d.preview?'Preview only · All figures are simulated. Case entry is disabled until the database is connected.':message
+  state=d
+  page==='settings'?settings():management()
+  notice.textContent=message
 }
 window.onhashchange=()=>render()
 window.onpageshow=e=>{if(e.persisted)render()}
-setInterval(()=>{if(!document.hidden && $('#filters') && document.activeElement===document.body)render()},60000)
 render()
