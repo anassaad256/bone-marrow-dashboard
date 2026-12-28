@@ -131,6 +131,62 @@ function add(prefix='BKI'){
  apply();$('.scroll').scrollTop=0;r.inputs.number.focus()
  r.inputs.number.setSelectionRange(prefix.length+3,r.inputs.number.value.length)
 }
+const cal=document.createElement('div')
+cal.id='calendar'
+cal.hidden=true
+cal.setAttribute('role','dialog')
+cal.setAttribute('aria-label','Choose date')
+document.body.append(cal)
+let owner
+function closeCalendar(){
+ owner?.setAttribute('aria-expanded','false')
+ owner=null
+ cal.hidden=true
+}
+function showCalendar(input){
+ closeCalendar()
+ owner=input
+ input.setAttribute('aria-expanded','true')
+ const selected=parse(input.value),max=today()
+ const start=/^\d{4}-\d\d-\d\d$/.test(selected)&&!isNaN(Date.parse(selected))&&selected<=max?selected:max
+ const month=new Date(start.slice(0,7)+'-01T12:00:00')
+ function draw(){
+  const y=month.getFullYear(),m=month.getMonth()
+  const prefix=y+'-'+String(m+1).padStart(2,'0')+'-'
+  const days=new Date(y,m+1,0).getDate()
+  cal.innerHTML=`<div class="row spread"><button aria-label="Previous month" data-step="-1">‹</button><strong>${month.toLocaleDateString('en-US',{month:'long',year:'numeric'})}</strong><button aria-label="Next month" data-step="1" ${prefix.slice(0,7)>=max.slice(0,7)?'disabled':''}>›</button></div>
+   <div class="days">${'Su Mo Tu We Th Fr Sa'.split(' ').map(d=>'<small>'+d+'</small>').join('')}
+   ${'<span></span>'.repeat(month.getDay())}
+   ${Array.from({length:days},(_,i)=>{
+    const d=prefix+String(i+1).padStart(2,'0')
+    return `<button aria-label="${d}" data-date="${d}" class="${d===selected?'primary':d===max?'now':''}" ${d>max?'disabled':''}>${i+1}</button>`
+   }).join('')}</div>
+   <div class="row spread"><button data-date="">Clear</button><button data-date="${max}">Today</button></div>`
+  cal.hidden=false
+  const rect=input.getBoundingClientRect()
+  cal.style.left=Math.max(5,Math.min(rect.left,innerWidth-cal.offsetWidth-6))+'px'
+  cal.style.top=Math.max(5,rect.bottom+cal.offsetHeight+10<=innerHeight?rect.bottom+4:rect.top-cal.offsetHeight-4)+'px'
+ }
+ cal.onmousedown=e=>e.preventDefault()
+ cal.onclick=e=>{
+  const b=e.target.closest('button')
+  if(!b||b.disabled)return
+  if(b.dataset.step){month.setMonth(month.getMonth()+Number(b.dataset.step));draw();return}
+  closeCalendar()
+  input.value=fmt(b.dataset.date)
+  input.oninput();input.onchange()
+ }
+ draw()
+}
+document.addEventListener('pointerdown',e=>{if(owner&&!cal.contains(e.target)&&owner!==e.target)closeCalendar()},true)
+document.addEventListener('keydown',e=>{
+ if(!owner)return
+ if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeCalendar()}
+ else if(e.key!=='Alt')closeCalendar()
+},true)
+document.addEventListener('scroll',e=>{if(!cal.contains(e.target))closeCalendar()},true)
+window.addEventListener('resize',closeCalendar)
+
 function makeRow(v,first=false){
  const el=document.createElement('tr'),err=document.createElement('tr')
  const r={el,err,saved:v,inputs:{}}
@@ -163,6 +219,9 @@ function makeRow(v,first=false){
   x.value=date?fmt(v[k]):v[k]
   if(date){
    x.parentNode.classList.toggle('filled',!!x.value)
+   x.setAttribute('aria-haspopup','dialog')
+   x.setAttribute('aria-expanded','false')
+   x.onclick=()=>showCalendar(x)
    const b=cell.querySelector('button')
    b.setAttribute('aria-label',k+' today '+v.number)
    b.onmousedown=e=>e.preventDefault()
@@ -183,6 +242,7 @@ function makeRow(v,first=false){
   if(k==='age')x.onclick=()=>r.inputs.number.focus()
   x.onchange=()=>{if(k==='accession'&&r.auto)suggest(r,r.auto);if(r.changed&&r.saved.id)commit(r);else if(date&&x.value){const d=parse(x.value);if(/^\d{4}-\d\d-\d\d$/.test(d))x.value=fmt(d);validate(r,true)}}
   x.onkeydown=e=>{
+   if(date&&e.altKey&&e.key==='ArrowDown'){e.preventDefault();showCalendar(x);return}
    if(e.key==='Escape'){e.preventDefault();reset(r)}
    if(e.key==='Enter'){e.preventDefault();commit(r,true)}
    if(e.altKey&&['1','2'].includes(e.key)&&!r.saved.id){

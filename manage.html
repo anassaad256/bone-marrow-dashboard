@@ -93,6 +93,13 @@ td input,td select{padding-block:7px}
 .date input::placeholder{color:#8394a8;font-size:12px}
 .scroll{max-height:calc(100dvh - 365px)}
 @media(max-width:1050px){.scroll{max-height:60vh}}
+#calendar{position:fixed;z-index:20;background:white;padding:10px;border-radius:12px;width:min(294px,96vw);max-height:96vh;overflow:auto;box-shadow:0 6px 28px #1b395333;border:1px solid #d8e2ef}
+#calendar strong{font-size:15px}
+#calendar button{padding:7px 10px}
+#calendar .days{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;gap:2px;margin:6px 0;border-block:1px solid #e5edf7;padding:6px 0}
+#calendar .days button{padding:7px 0;font-weight:500}
+#calendar .now{box-shadow:inset 0 0 0 1px #4785cf}
+#calendar button:disabled{color:#a5afbf;cursor:default;background:white}
 </style>
 <main>
 <header><div class="row"><span class="logo"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="1.6" fill="white"/><circle cx="17" cy="15" r="4.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="5" r="2"/></svg></span><div><strong>Bone Marrow Service</strong><br><small>Hematopathology Section | DMC/WSU</small></div></div>
