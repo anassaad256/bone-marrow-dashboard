@@ -1,0 +1,107 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Case Management · Bone Marrow Service</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#243953;font:14px 'Segoe UI',Arial,sans-serif;--blue:#2c5282;--line:#dce5ef}
+main{max-width:1440px;margin:auto;padding:22px 3%}
+header,section,.panel{background:white;border-radius:13px;box-shadow:0 3px 14px #24395310,0 0 0 1px #233d6010}
+header,nav,.row,.tools,footer,form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.tools,footer,.spread{justify-content:space-between}
+header{padding:17px 22px}strong{color:var(--blue);font-size:18px;letter-spacing:-.35px}
+.logo{display:grid;place-items:center;background:var(--blue);color:white;width:42px;height:42px;border-radius:11px}
+small,footer,.muted{font-size:13px;color:#5e7189;line-height:1.55}
+a,button,input,select{font:inherit;color:inherit}
+button,a{cursor:pointer;border:0;text-decoration:none;background:transparent;color:var(--blue);font-weight:600;padding:10px 14px;border-radius:8px}
+button:hover,a:hover,nav .active{background:#eaf2fc;color:#195dad}
+button:disabled{opacity:.55;cursor:default}
+.primary{color:white;background:#2864ae;box-shadow:0 2px 4px #204c8322}
+.primary:hover{background:#194d90;color:white}
+h1,h2{color:#203f66;letter-spacing:-.6px;margin:0}h1{font-size:27px}h2{font-size:19px}
+.title{margin:32px 0 19px}.tools{padding:16px 18px}
+.tabs{display:flex;padding:4px;background:#eff3f8;border-radius:10px;gap:2px}
+.tabs button{font-size:13px;padding:8px 13px;color:#51657f}
+.tabs .active{background:white;color:#22589b;box-shadow:0 1px 5px #22365422}
+b.count{margin-left:7px;font-size:12px;font-weight:600;opacity:.8}
+input,select{background:white;border:1px solid #cedae7;border-radius:8px;padding:10px;min-width:0}
+:focus-visible{outline:2px solid #4388d8;outline-offset:1px}
+#search{width:245px;padding-left:34px}.search{position:relative}.search svg{position:absolute;top:11px;left:11px;color:#657c99}
+.scroll{overflow:auto;max-height:calc(100vh - 340px);min-height:255px}
+table{width:100%;border-spacing:0;white-space:nowrap;text-align:left;font-size:14px}
+th{position:sticky;top:0;z-index:2;background:#eaf0f8;color:#445f80;font-size:12px;padding:13px 12px;border-block:1px solid var(--line)}
+td{padding:5px 3px;border-bottom:1px solid #e7edf5;height:53px}
+td+td{border-left:1px solid #eff3f8}
+td input,td select{background:transparent;border-color:transparent;padding:8px 7px;width:100%;border-radius:6px}
+td input:hover,td select:hover{border-color:#b4c9e1;background:white}
+td input:focus,td select:focus{background:white;outline-offset:-1px}
+tr:hover,tr:focus-within{background:#f6faff}
+td:first-child input{font-weight:650;color:#224e82;min-width:112px}
+td select{min-width:105px;cursor:pointer}
+td:nth-child(7) select{min-width:142px}
+.date{display:flex;align-items:center;min-width:144px;position:relative}
+.date input{font-variant-numeric:tabular-nums;width:100%;min-width:94px;padding-right:0}
+.date button{padding:5px 7px;font-size:12px;color:#2362a9;background:#ebf3fe;margin-right:3px}
+.date button:hover{background:#cde4ff}
+.date.filled button{opacity:0}
+.date.filled:hover button,.date.filled:focus-within button{opacity:1}
+@media(hover:none){.date.filled button{opacity:1}}
+td:last-child{text-align:center;padding:4px 8px}
+td:last-child button{font-size:13px;padding:6px 8px}
+.draft{background:#eff7ff;box-shadow:inset 3px 0 #377dc6}
+.bad,.bad:focus{box-shadow:inset 0 0 0 2px #c63947!important}
+.error{color:#ac2938;background:#fff1f2;text-align:left!important;padding:8px 15px!important;height:auto}
+#msg:not(:empty){padding:12px 16px;border-radius:9px;margin:12px 0;background:#e7f7ef;color:#12624d}
+#msg.warn:not(:empty){background:#fff0f0;color:#9e2631}
+footer{padding:15px 18px;border-top:1px solid var(--line)}
+kbd{border:1px solid #d4dfeb;background:#f6f8fb;border-radius:5px;padding:2px 5px;font:12px inherit;color:#375572}
+.empty{text-align:center;padding:65px 12px;color:#627791}
+.panel{padding:25px}.panel p{line-height:1.6;margin:8px 0 20px;color:#536780}
+.panel form{padding:12px 0;border-top:1px solid var(--line)}
+.panel input{flex:1;width:145px}.panel form button{background:#eef4fd}
+.panel form .primary{background:#2864ae}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:20px;align-items:start}
+#login{max-width:380px;margin:11vh auto;padding:32px}
+#login input,#login button{width:100%}
+#login form{border:0;padding:0}#login input{flex:auto}
+.good{color:#137663;font-size:13px}.pill{font-size:12px;border-radius:20px;padding:5px 9px;background:#e4f6ef;color:#146954}
+.off{background:#edf1f7;color:#53657d}
+[hidden]{display:none!important}
+@media(max-width:900px){main{padding:12px}.grid{grid-template-columns:1fr}nav{gap:2px}nav a,.tabs button{padding:8px;font-size:12px}.scroll{max-height:65vh}td:first-child,th:first-child{position:sticky;left:0;background:#f5f9ff;z-index:1}th:first-child{z-index:3}h1{font-size:23px}.tools{padding:12px}.title{margin:20px 0}.search,#search{width:100%}}
+
+.quick{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.quick button{border:1px solid #cddbec;background:white;padding:8px 14px;display:flex;gap:8px;align-items:center}
+.quick button:hover{border-color:#4785cf;box-shadow:0 2px 5px #2c52821c}
+.quick small{font-weight:400;font-size:12px}
+.quick button.ped{color:#68469c;border-color:#ded1f1}
+.quick .addtype{background:transparent;border-style:dashed}
+.quick label{font-weight:600;color:#435f80;margin-right:6px}
+#typeForm{margin:0 0 16px;padding:14px;background:white;border-radius:10px}
+#typeForm input{width:110px;text-transform:uppercase}
+.scroll{max-height:calc(100vh - 408px)}
+td:nth-child(2) input{font-size:13px;color:#22578f;background:#eaf3ff;border-radius:6px;padding:5px 7px;width:87px;text-align:center;margin:0 4px;font-weight:600}
+td:nth-child(2) input.ped{color:#70479a;background:#f3edfc}
+@media(max-width:1150px){.quick button{padding:6px 10px}.quick small{display:none}.scroll{max-height:60vh}}
+
+.assign{display:flex;gap:3px;padding:0 3px 3px}
+.assign button{font-size:12px;background:#dcecff;padding:6px;color:#184c87}
+.assign button:hover{background:#225da1;color:white}
+.draft td:last-child{min-width:88px}
+.draft td:nth-child(7){min-width:176px}
+.title{margin:21px 0 15px}
+.quick{margin-bottom:14px}
+.tools{padding:12px 16px}
+td{height:44px;padding:2px 3px}
+td input,td select{padding-block:7px}
+.date input::placeholder{color:#8394a8;font-size:12px}
+.scroll{max-height:calc(100dvh - 365px)}
+@media(max-width:1050px){.scroll{max-height:60vh}}
+</style>
+<main>
+<header><div class="row"><span class="logo"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="1.6" fill="white"/><circle cx="17" cy="15" r="4.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="5" r="2"/></svg></span><div><strong>Bone Marrow Service</strong><br><small>Hematopathology Section | DMC/WSU</small></div></div>
+<nav><a href="/">Dashboard</a><a href="#cases" id="casesLink">Case Management</a><a href="#settings" id="settingsLink">Settings</a><button id="lock" hidden>Lock</button></nav></header>
+<div id="msg" role="status"></div>
+<section class="panel" id="login" hidden><h2>Staff access</h2><p>Enter the shared code to manage cases and settings.</p><form><input type="password" aria-label="Access code" placeholder="Access code" required autocomplete="off"><button class="primary">Unlock</button></form></section>
+<div id="app"></div></main>
+<script>
+/*shared*/
+</script><script>
+/*app*/
+</script></html>

@@ -650,6 +650,7 @@
                 <div class="subtitle">Hematopathology Section | DMC/WSU</div>
             </div>
             <div class="status-bar">
+                <a href="/manage#settings" style="color:#2c5282;font-weight:600;text-decoration:none">Settings</a>
                 <div class="status-indicator">
                     <div class="status-dot" id="status-dot"></div>
                     <span id="status-text">Connecting...</span>
@@ -661,34 +662,6 @@
         <!-- Error Banner -->
         <div class="error-banner" id="error-banner"></div>
 
-        <!-- Setup Section (shown when no sheet URL) -->
-        <div class="setup-section" id="setup-section">
-            <h2>Connect Google Sheet</h2>
-            <p>Enter your published Google Sheet URL to connect the dashboard.</p>
-
-            <input type="text" id="sheet-url" placeholder="Paste your Google Sheet published CSV URL here">
-            <br>
-            <button class="btn btn-primary" id="connect-btn">Connect Sheet</button>
-
-            <div class="setup-instructions">
-                <strong>Setup Instructions:</strong>
-                <ol>
-                    <li>Open your Google Sheet with bone marrow case data</li>
-                    <li>Go to <strong>File → Share → Publish to web</strong></li>
-                    <li>Select the sheet tab and choose <strong>Comma-separated values (.csv)</strong></li>
-                    <li>Click <strong>Publish</strong> and copy the URL</li>
-                    <li>Paste the URL above and click Connect</li>
-                </ol>
-                <p style="margin-top: 15px;"><strong>Required columns:</strong></p>
-                <code>case_number, patient_age_category, accession_date, receipt_date, flow_result_date, signout_date, pathologist, amendment_flag</code>
-                <p style="margin-top: 10px; color: #718096;">
-                    Dates should be in format: MM/DD/YYYY or YYYY-MM-DD<br>
-                    patient_age_category: "Adult" or "Pediatric"<br>
-                    pathologist: "Dr. Schultz" or "Dr. Dewar"<br>
-                    Leave signout_date blank for pending cases
-                </p>
-            </div>
-        </div>
 
         <!-- Controls -->
         <div class="controls" id="controls" style="display: none;">
@@ -718,8 +691,7 @@
                     <label>Pathologist Filter</label>
                     <select id="pathologist-filter">
                         <option value="all">All Pathologists</option>
-                        <option value="Dr. Schultz">Dr. Schultz</option>
-                        <option value="Dr. Dewar">Dr. Dewar</option>
+
                     </select>
                 </div>
                 <div class="control-group">
@@ -729,7 +701,8 @@
                     <button class="btn btn-secondary" id="print-btn">Print Dashboard</button>
                 </div>
                 <div class="control-group">
-                    <button class="btn btn-secondary" id="disconnect-btn">Disconnect Sheet</button>
+
+                    <a class="btn btn-secondary" style="text-decoration:none;text-align:center" href="/manage">Case Management</a>
                 </div>
             </div>
         </div>
@@ -836,19 +809,14 @@
         };
 
         // ============ STATE ============
-        const DEFAULT_SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRUa98mgGf_QLK8c8HHEIiOjfyMMxYwppatZz6fulGMsNO4qJca0o0adyfZqcKeeinpF1_n1pNgOMy3/pub?output=csv';
-        let sheetUrl = localStorage.getItem('bm_sheet_url') || DEFAULT_SHEET_URL;
+        let pathologists = [];
         let allCases = [];
         let refreshTimer = null;
 
         // ============ DOM ELEMENTS ============
         const elements = {
-            setupSection: document.getElementById('setup-section'),
             controls: document.getElementById('controls'),
             dashboardGrid: document.getElementById('dashboard-grid'),
-            sheetUrlInput: document.getElementById('sheet-url'),
-            connectBtn: document.getElementById('connect-btn'),
-            disconnectBtn: document.getElementById('disconnect-btn'),
             refreshBtn: document.getElementById('refresh-btn'),
             printBtn: document.getElementById('print-btn'),
             dateRange: document.getElementById('date-range'),
@@ -871,8 +839,7 @@
 
         // ============ INITIALIZATION ============
         function init() {
-            elements.connectBtn.addEventListener('click', connectSheet);
-            elements.disconnectBtn.addEventListener('click', disconnectSheet);
+
             elements.refreshBtn.addEventListener('click', () => fetchData());
             elements.printBtn.addEventListener('click', () => window.print());
             elements.dateRange.addEventListener('change', handleDateRangeChange);
@@ -886,25 +853,17 @@
             elements.customEnd.value = formatDateForInput(today);
             elements.customStart.value = formatDateForInput(thirtyDaysAgo);
 
-            if (sheetUrl) {
-                showDashboard();
-                fetchData();
-                startAutoRefresh();
-            } else {
-                showSetup();
-            }
+            showDashboard();
+            fetchData();
+            startAutoRefresh();
+            window.addEventListener('pageshow',e=>{if(e.persisted) fetchData()});
+            window.addEventListener('storage',e=>{if(e.key==='bm-change') fetchData()});
         }
 
         // ============ UI STATE ============
-        function showSetup() {
-            elements.setupSection.style.display = 'block';
-            elements.controls.style.display = 'none';
-            elements.dashboardGrid.classList.remove('visible');
-            setStatus('disconnected', 'Not connected');
-        }
 
         function showDashboard() {
-            elements.setupSection.style.display = 'none';
+
             elements.controls.style.display = 'block';
             elements.dashboardGrid.classList.add('visible');
         }
@@ -935,51 +894,43 @@
             renderDashboard();
         }
 
-        // ============ SHEET CONNECTION ============
-        function connectSheet() {
-            const url = elements.sheetUrlInput.value.trim();
-            if (!url) {
-                showError('Please enter a Google Sheet URL');
-                return;
-            }
-            sheetUrl = url;
-            localStorage.setItem('bm_sheet_url', url);
-            showDashboard();
-            fetchData();
-            startAutoRefresh();
-        }
-
-        function disconnectSheet() {
-            sheetUrl = '';
-            localStorage.removeItem('bm_sheet_url');
-            allCases = [];
-            stopAutoRefresh();
-            showSetup();
-            hideError();
-        }
 
         // ============ DATA FETCHING ============
+        let lastRequest = 0;
         async function fetchData() {
+            const request = ++lastRequest;
             showLoading(true);
             hideError();
             setStatus('loading', 'Updating...');
 
             try {
-                const response = await fetch(sheetUrl);
-                if (!response.ok) throw new Error('Failed to fetch sheet');
-
-                const csv = await response.text();
-                allCases = parseCSV(csv);
+                const response = await fetch('/api/dashboard',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+                if (!response.ok) throw new Error('Database unavailable');
+                const {cases,staff,targets} = await response.json();
+                if (request !== lastRequest) return;
+                CONFIG.TARGET_RECEIPT = targets.receipt;
+                CONFIG.TARGET_FLOW = targets.flow;
+                CONFIG.TARGET_SIGNOUT = targets.signout;
+                const names = new Map(staff.map(p=>[p.id,p.name]));
+                const assigned = new Set(cases.map(c=>c.staff));
+                pathologists = staff.filter(p=>p.active || assigned.has(p.id)).map(p=>p.name);
+                const filter = elements.pathologistFilter, previous = filter.value;
+                filter.replaceChildren(new Option('All Pathologists','all'),...pathologists.map(n=>new Option(n,n)));
+                filter.value = pathologists.includes(previous)?previous:'all';
+                const localDate = d => d ? d.slice(5,7)+'/'+d.slice(8)+'/'+d.slice(0,4) : '';
+                const rows = cases.map(c=>[c.number,c.age,...[c.accession,c.receipt,c.flow,c.signout].map(localDate),names.get(c.staff)].join(','));
+                allCases = parseCSV(['case_number,category,accession,receipt,flow_date,signout,pathologist',...rows].join('\n'));
 
                 setStatus('connected', 'Connected');
                 elements.lastUpdated.textContent = 'Updated: ' + new Date().toLocaleTimeString();
 
                 renderDashboard();
             } catch (err) {
-                showError('Failed to load data: ' + err.message + '. Check your sheet URL and make sure it\'s published.');
+                if (request !== lastRequest) return;
+                showError('Could not update dashboard. Use Refresh Now to retry.');
                 setStatus('error', 'Error');
             } finally {
-                showLoading(false);
+                if (request === lastRequest) showLoading(false);
             }
         }
 
@@ -1213,7 +1164,7 @@
         }
 
         function calculatePathologistMetrics(cases) {
-            const pathologists = ['Dr. Schultz', 'Dr. Dewar'];
+
             return pathologists.map(name => {
                 const pathCases = cases.filter(c => c.pathologist === name && !c.isPending);
                 const pending = cases.filter(c => c.pathologist === name && c.isPending);

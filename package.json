@@ -1,0 +1,9 @@
+{
+  "dependencies": {
+    "wrangler": "4.55.0"
+  },
+  "private": true,
+  "scripts": {
+    "preview": "node preview.cjs"
+  }
+}

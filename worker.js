@@ -1,0 +1,76 @@
+function reply(data,status=200,headers={}){
+ return Response.json(data,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',...headers}})
+}
+const fail=(error,status=400)=>reply({error},status)
+export default {async fetch(req,env){
+ const url=new URL(req.url), route=url.pathname.slice(5)
+ if(!url.pathname.startsWith('/api/'))return env.ASSETS.fetch(req)
+ const local=['localhost','127.0.0.1'].includes(url.hostname)
+ if(!local){
+  if(!url.hostname.endsWith('.bone-marrow-dashboard.pages.dev')||!env.MARROW_PREVIEW)return fail('Preview database not configured.',503)
+  try{
+   const db=env.MARROW_PREVIEW
+   if(!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='marrow_preview_v1'").first()){
+    await db.batch(previewSchema.map(q=>db.prepare(q)))
+   }
+   env={DB:db,ACCESS_CODE:env.MARROW_PREVIEW_CODE}
+  }catch{return fail('Preview database initialization failed.',503)}
+ }
+ const sql=(q,...args)=>args.length?env.DB.prepare(q).bind(...args):env.DB.prepare(q)
+ const now=Date.now(), token=req.headers.get('Cookie')?.match(/(?:^|; *)bm_session=([a-f0-9-]{36})(?:;|$)/)?.[1]||''
+ try{
+  const post=req.method==='POST'
+  if(post&&(req.headers.get('Origin')!==url.origin||req.headers.get('Content-Type')!=='application/json'))return fail('Invalid request',403)
+  const r=post?await req.json():{}
+  if(post&&route==='login'){
+   const ip=req.headers.get('CF-Connecting-IP')||'local'
+   const a=await sql('INSERT INTO attempts VALUES(?,?,1) ON CONFLICT(ip) DO UPDATE SET tries=CASE WHEN untilTime<? THEN 1 ELSE tries+1 END,untilTime=CASE WHEN untilTime<? THEN excluded.untilTime ELSE untilTime END RETURNING tries',ip,now+60000,now,now).first()
+   if(a.tries>8)return fail('Try again in a minute.',429)
+   if(!env.ACCESS_CODE||r.code!==env.ACCESS_CODE)return fail('Incorrect access code.',401)
+   const sid=crypto.randomUUID()
+   await env.DB.batch([sql('DELETE FROM sessions WHERE expires<=?',now),sql('DELETE FROM attempts WHERE ip=? OR untilTime<?',ip,now),sql('INSERT INTO sessions VALUES(?,?)',sid,now+7*86400000)])
+   return reply({},200,{'Set-Cookie':'bm_session='+sid+'; HttpOnly; Secure; SameSite=Strict; Path=/'})
+  }
+  const pub=route==='dashboard'&&req.method==='GET'
+  if(!pub&&(!token||!await sql('SELECT 1 FROM sessions WHERE token=? AND expires>?',token,now).first()))return fail('Unlock to continue.',401)
+  if(pub||route==='state'&&!post){
+   const [staff,targets,types,cases]=await env.DB.batch([sql('SELECT * FROM staff ORDER BY id'),sql('SELECT * FROM targets'),sql('SELECT * FROM types ORDER BY rowid'),sql(pub?"SELECT CASE WHEN signout='' THEN number ELSE '' END AS number,age,accession,receipt,flow,signout,staff FROM cases ORDER BY id":"SELECT * FROM cases ORDER BY id DESC")])
+   return reply({types:types.results,staff:staff.results,targets:targets.results[0],cases:cases.results})
+  }
+  if(!post)return fail('Unknown request.')
+  let op
+  if(route==='logout'){
+   await sql('DELETE FROM sessions WHERE token=?',token).run()
+   return reply({},200,{'Set-Cookie':'bm_session=; Max-Age=0; HttpOnly; Secure; SameSite=Strict; Path=/'})
+  }
+  if(route==='type'){
+   if(typeof r.prefix!=='string'||!/^[A-Z]{1,10}$/.test(r.prefix)||!['Adult','Pediatric'].includes(r.age))return fail('Enter a letter prefix and choose an age group.')
+   op=sql('INSERT INTO types VALUES(?,?) RETURNING *',r.prefix,r.age)
+  }
+  if(route==='case'){
+   const err=check(r)
+   if(err)return fail(err[1])
+   r.number=r.number.trim().toUpperCase()
+   const issue=coding(r,(await sql('SELECT * FROM types').all()).results)
+   if(issue)return fail(issue[1])
+   const values=fields.map(k=>r[k])
+   op=r.id?sql('UPDATE cases SET number=?,age=?,accession=?,receipt=?,flow=?,signout=?,staff=?,v=v+1 WHERE id=? AND v=? AND (staff=? OR EXISTS(SELECT 1 FROM staff WHERE id=? AND active=1)) RETURNING *',...values,r.id,r.v,r.staff,r.staff):sql('INSERT INTO cases(number,age,accession,receipt,flow,signout,staff) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM staff WHERE id=? AND active=1) RETURNING *',...values,r.staff)
+  }
+  if(route==='staff'){
+   const name=String(r.name||'').trim()
+   if(!/^[\p{L}\p{N}. '’_-]{1,60}$/u.test(name)||name.toLowerCase()==='all'||![0,1].includes(r.active))return fail('Check the pathologist name.')
+   op=r.id?sql('UPDATE staff SET name=?,active=?,v=v+1 WHERE id=? AND v=? AND (?=1 OR EXISTS(SELECT 1 FROM staff WHERE active=1 AND id<>?)) RETURNING *',name,r.active,r.id,r.v,r.active,r.id):sql('INSERT INTO staff(name) VALUES(?) RETURNING *',name)
+  }
+  if(route==='targets'){
+   const v=[r.receipt,r.flow,r.signout]
+   if(!v.every(n=>Number.isInteger(n)&&n>=0&&n<=365))return fail('Enter whole business days from 0 to 365.')
+   op=sql('UPDATE targets SET receipt=?,flow=?,signout=?,v=v+1 WHERE id=1 AND v=? RETURNING *',...v,r.v)
+  }
+  if(!op)return fail('Unknown request.')
+  const result=await op.first()
+  return result?reply(result):fail('Record changed or pathologist unavailable. Reload before retrying. Keep one pathologist active.',409)
+ }catch(e){
+  if(/UNIQUE constraint/i.test(e.message))return fail('That case number, prefix or name already exists.',409)
+  return fail('Database unavailable. Check the connection and retry.',503)
+ }
+}}

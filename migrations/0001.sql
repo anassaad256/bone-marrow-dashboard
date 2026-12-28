@@ -1,0 +1,9 @@
+CREATE TABLE staff(id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, active INTEGER DEFAULT 1, v INTEGER DEFAULT 1);
+INSERT INTO staff(name) VALUES ('Pathologist 1'),('Dr. Schultz');
+CREATE TABLE cases(id INTEGER PRIMARY KEY, number TEXT UNIQUE COLLATE NOCASE, age TEXT, accession TEXT NOT NULL, receipt TEXT, flow TEXT, signout TEXT, staff INTEGER NOT NULL REFERENCES staff(id), v INTEGER DEFAULT 1);
+CREATE TABLE targets(id INTEGER PRIMARY KEY, receipt INTEGER, flow INTEGER, signout INTEGER, v INTEGER DEFAULT 1);
+INSERT INTO targets VALUES(1,1,2,3,1);
+CREATE TABLE sessions(token TEXT PRIMARY KEY, expires INTEGER);
+CREATE TABLE attempts(ip TEXT PRIMARY KEY, untilTime INTEGER, tries INTEGER);
+CREATE TABLE types(prefix TEXT PRIMARY KEY COLLATE NOCASE, age TEXT NOT NULL);
+INSERT INTO types VALUES ('BKI','Adult'),('SC','Pediatric'),('BH','Adult'),('BD','Adult'),('BV','Adult'),('BG','Adult');
